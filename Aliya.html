@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>X-VISION Scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--g:#2dff5a;--gd:#0c5a22;--bg:#031208;--r:#ff3b2f;--fg:#b8ffc9}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:var(--g);font-family:"Orbitron","Rajdhani","Segoe UI",sans-serif;overflow:hidden}
+#hud{position:fixed;top:0;left:0;width:100vw;height:100vh;background:var(--bg);transform-origin:0 0;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+video{display:none}
+#cvid{filter:grayscale(1) contrast(1.3) brightness(.85)}
+#tint{position:absolute;inset:0;background:rgb(40,255,90);mix-blend-mode:multiply;pointer-events:none}
+#sweepd{position:absolute;left:0;right:0;top:0;height:60px;pointer-events:none;background:linear-gradient(rgba(45,255,90,0),rgba(45,255,90,.35));animation:sw 3.5s linear infinite;will-change:transform}
+@keyframes sw{from{transform:translateY(-60px)}to{transform:translateY(var(--hh,400px))}}
+/* scanlines + vignette */
+#hud::after{content:"";position:absolute;inset:0;pointer-events:none;
+ background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.75));}
+.top{position:absolute;top:0;left:0;right:0;padding:10px 4% 0;display:flex;justify-content:space-between;align-items:flex-start;z-index:5}
+.tab{background:none;border:0;border-bottom:2px solid var(--gd);color:var(--g);font:600 11px "Orbitron",sans-serif;letter-spacing:.15em;padding:8px 6px;cursor:pointer;opacity:.7}
+.tab.on{border-color:var(--g);opacity:1;text-shadow:0 0 8px var(--g)}
+.title{position:absolute;left:50%;top:6px;transform:translateX(-50%);text-align:center;z-index:5;pointer-events:none}
+.title b{display:block;font-size:30px;letter-spacing:.12em;text-shadow:0 0 14px var(--g)}
+.title span{font-size:11px;letter-spacing:.3em;opacity:.8}
+.title.lock span{color:var(--fg);animation:none}
+.title:not(.lock) span{animation:bl 1.2s steps(2) infinite}
+@keyframes bl{50%{opacity:.25}}
+.panel{position:absolute;right:4%;top:70px;width:min(40%,280px);max-height:50%;overflow:auto;z-index:5;
+ background:rgba(3,30,12,.72);border:1px solid var(--g);padding:10px;font:12px/1.5 "Rajdhani","Segoe UI",sans-serif;color:var(--fg);box-shadow:0 0 16px rgba(45,255,90,.25) inset}
+.panel h3{font:600 11px "Orbitron",sans-serif;letter-spacing:.15em;margin-bottom:6px;color:var(--g)}
+.panel .row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dashed var(--gd);padding:2px 0}
+.panel .bad{color:var(--r)}
+.bottom{position:absolute;left:0;right:0;bottom:0;padding:0 4% 12px;z-index:5;display:flex;align-items:center;gap:10px;font-size:11px;letter-spacing:.1em}
+.ruler{flex:1;height:14px;background:repeating-linear-gradient(90deg,var(--g) 0 1px,transparent 1px 8px);opacity:.7;-webkit-mask:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);mask:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent)}
+.btns{position:absolute;left:4%;bottom:46px;display:flex;gap:8px;z-index:5}
+.btn{background:rgba(3,30,12,.7);border:1px solid var(--g);color:var(--g);font:600 11px "Orbitron",sans-serif;letter-spacing:.1em;padding:9px 10px;cursor:pointer}
+.btn:focus-visible,.tab:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#boot{position:absolute;inset:0;z-index:9;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px}
+#boot h1{font-size:44px;letter-spacing:.14em;text-shadow:0 0 20px var(--g)}
+#boot p{font:15px "Rajdhani","Segoe UI",sans-serif;color:var(--fg);max-width:440px}
+#boot .btn{font-size:14px;padding:14px 26px}
+@media (prefers-reduced-motion:reduce){#sweepd{animation:none;display:none}.title:not(.lock) span{animation:none}}
+</style>
+</head>
+<body>
+<div id="hud">
+  <canvas id="cvid"></canvas><div id="tint"></div><canvas id="cst"></canvas><div id="sweepd"></div><canvas id="c"></canvas>
+  <video id="v" playsinline muted></video>
+
+  <div class="top">
+    <div><button class="tab on" data-t="stats">STATS</button><button class="tab" data-t="map">MAP</button></div>
+    <div><button class="tab" data-t="data">DATA</button><button class="tab" data-t="radio">RADIO</button></div>
+  </div>
+  <div class="title" id="title"><b>X-VISION</b><span id="status">INISIALISASI</span></div>
+  <div class="panel" id="panel"></div>
+
+  <div class="btns">
+    <button class="btn" id="aibtn">ANALISIS</button>
+    <button class="btn" id="flip">KAMERA</button>
+    <button class="btn" id="photobtn">FOTO</button>
+    <button class="btn" id="rotbtn">PUTAR</button>
+    <button class="btn" id="voice">SUARA: OFF</button>
+  </div>
+  <input type="file" id="pf" accept="image/*" capture="environment" hidden>
+  <div id="note" class="panel" style="display:none;right:auto;left:4%;top:70px;width:min(44%,340px)">Kamera live diblokir oleh situs penampung. Coba <b>BUKA KAMERA LIVE</b> (membuka halaman ini di tab baru), atau pakai <b>FOTO</b> untuk memindai hasil jepretan.<br><br><button class="btn" id="openlive">BUKA KAMERA LIVE</button></div>
+  <div id="aipanel" class="panel" style="display:none;right:auto;left:50%;top:auto;bottom:90px;transform:translateX(-50%);width:min(60%,480px);max-height:45%">
+    <h3>ANALISIS AI (GROQ VISION)</h3>
+    <div id="aiout" style="white-space:pre-wrap;margin-bottom:8px"></div>
+    <div id="aikeybox" style="display:none;margin-bottom:8px">
+      <input id="aikey" type="password" placeholder="gsk_..." autocomplete="off" style="width:100%;background:#021006;border:1px solid var(--g);color:var(--fg);padding:8px;margin-bottom:6px;font:13px monospace">
+      <button class="btn" id="aisave">SIMPAN &amp; ANALISIS</button>
+    </div>
+    <button class="btn" id="aiclose">TUTUP</button> <button class="btn" id="aireset">HAPUS KUNCI</button>
+  </div>
+  <div class="bottom"><span id="cl">EZ293</span><div class="ruler"></div><span id="cr">EY357</span></div>
+
+  <div id="boot">
+    <h1>X-VISION</h1>
+    <p>Arahkan kamera ke objek. Pemindai AI akan mengenali dan menamainya secara langsung. Semua pemrosesan berjalan di perangkatmu. Layar selalu horizontal: jika HP terkunci portrait, putar HP ke samping. Tombol PUTAR membalik arahnya.</p>
+    <button class="btn" id="start">MULAI PEMINDAIAN</button>
+    <p id="msg"></p>
+  </div>
+</div>
+
+<script>window.addEventListener('error',function(e){var p=document.querySelector('#boot #msg');if(p)p.textContent='Error: '+e.message+' (baris '+e.lineno+')';});</script>
+<script>
+(function(){
+const $ = id => document.getElementById(id);
+const ORIG = '<!DOCTYPE html>' + document.documentElement.outerHTML;
+const cv = $('c'), ctx = cv.getContext('2d'), vid = $('v');
+const cvid = $('cvid'), vctx = cvid.getContext('2d', {alpha:false}), cst = $('cst'), sctx = cst.getContext('2d');
+let model = null, facing = 'environment', stream = null, tab = 'stats';
+let preds = [], fps = 0, last = performance.now(), voiceOn = false, spoken = {}, log = [];
+let sweep = 0, lockT = 0;
+
+// Nama objek (COCO) -> Bahasa Indonesia
+const ID = {person:'Orang',bicycle:'Sepeda',car:'Mobil',motorcycle:'Sepeda motor',airplane:'Pesawat',bus:'Bus',train:'Kereta',truck:'Truk',boat:'Perahu','traffic light':'Lampu lalu lintas','fire hydrant':'Hidran','stop sign':'Rambu stop',bench:'Bangku',bird:'Burung',cat:'Kucing',dog:'Anjing',horse:'Kuda',sheep:'Domba',cow:'Sapi',elephant:'Gajah',bear:'Beruang',zebra:'Zebra',giraffe:'Jerapah',backpack:'Ransel',umbrella:'Payung',handbag:'Tas tangan',tie:'Dasi',suitcase:'Koper',frisbee:'Frisbee',skis:'Ski',snowboard:'Papan salju','sports ball':'Bola',kite:'Layang-layang','baseball bat':'Pemukul bisbol','baseball glove':'Sarung bisbol',skateboard:'Skateboard',surfboard:'Papan selancar','tennis racket':'Raket tenis',bottle:'Botol','wine glass':'Gelas anggur',cup:'Cangkir',fork:'Garpu',knife:'Pisau',spoon:'Sendok',bowl:'Mangkuk',banana:'Pisang',apple:'Apel',sandwich:'Sandwich',orange:'Jeruk',broccoli:'Brokoli',carrot:'Wortel','hot dog':'Hot dog',pizza:'Pizza',donut:'Donat',cake:'Kue',chair:'Kursi',couch:'Sofa','potted plant':'Tanaman pot',bed:'Kasur','dining table':'Meja makan',toilet:'Toilet',tv:'Televisi',laptop:'Laptop',mouse:'Mouse',remote:'Remote',keyboard:'Keyboard','cell phone':'Ponsel',microwave:'Microwave',oven:'Oven',toaster:'Pemanggang roti',sink:'Wastafel',refrigerator:'Kulkas',book:'Buku',clock:'Jam',vase:'Vas',scissors:'Gunting','teddy bear':'Boneka beruang','hair drier':'Pengering rambut',toothbrush:'Sikat gigi'};
+const DANGER = new Set(['knife','scissors']);
+const name = c => ID[c] || c;
+
+// Layar selalu horizontal: jika jendela portrait, HUD diputar 90 derajat
+let W = innerWidth, H = innerHeight, rot = false, dir = 1, SRC = null;
+function fit(){
+  const iw = innerWidth, ih = innerHeight; rot = ih > iw;
+  W = rot ? ih : iw; H = rot ? iw : ih;
+  const h = $('hud'); h.style.width = W+'px'; h.style.height = H+'px';
+  h.style.transform = rot ? `rotate(${dir*90}deg)` : 'none';
+  h.style.left = rot && dir===1 ? '100%' : '0';
+  h.style.top = rot && dir===-1 ? '100%' : '0';
+  const d = Math.min(devicePixelRatio || 1, 1.5);
+  cv.width = W*d; cv.height = H*d; ctx.setTransform(d,0,0,d,0,0);
+  cst.width = W*d; cst.height = H*d; sctx.setTransform(d,0,0,d,0,0);
+  const vs = Math.min(1, 800/W); cvid.width = Math.round(W*vs); cvid.height = Math.round(H*vs);
+  h.style.setProperty('--hh', H+'px');
+  drawStatic();
+}
+
+// Elemen statis (grid + busur) digambar sekali saja, bukan tiap frame
+function drawStatic(){
+  const c = sctx; c.clearRect(0,0,W,H);
+  c.strokeStyle = 'rgba(45,255,90,.12)'; c.lineWidth = 1; c.beginPath();
+  for(let x=0;x<W;x+=40){c.moveTo(x,0);c.lineTo(x,H)}
+  for(let y=0;y<H;y+=40){c.moveTo(0,y);c.lineTo(W,y)}
+  c.stroke();
+  const r = H*.62, cy = H/2, lx = W*.02+r*.15, rx = W*.98-r*.15;
+  c.strokeStyle = '#2dff5a'; c.lineWidth = 3;
+  c.beginPath(); c.arc(lx, cy, r, -Math.PI*.3, Math.PI*.3); c.stroke();
+  c.beginPath(); c.arc(rx, cy, r, Math.PI*.7, Math.PI*1.3); c.stroke();
+  c.lineWidth = 1; c.beginPath();
+  for(let i=-6;i<=6;i++){
+    const a = i*Math.PI*.045, tl = i%3===0?16:8;
+    c.moveTo(lx+Math.cos(a)*r, cy+Math.sin(a)*r); c.lineTo(lx+Math.cos(a)*(r-tl), cy+Math.sin(a)*(r-tl));
+    c.moveTo(rx-Math.cos(a)*r, cy+Math.sin(a)*r); c.lineTo(rx-Math.cos(a)*(r-tl), cy+Math.sin(a)*(r-tl));
+  }
+  c.stroke();
+}
+addEventListener('resize', fit); addEventListener('orientationchange', fit); fit();
+
+// Sumber video yang diputar agar sesuai layar horizontal
+const off = document.createElement('canvas'), octx = off.getContext('2d');
+let photo = null;
+function getSrc(){
+  const el0 = photo || vid;
+  const vw = photo ? photo.naturalWidth : vid.videoWidth, vh = photo ? photo.naturalHeight : vid.videoHeight;
+  if(rot && vh > vw){
+    if(off.width !== vh || off.height !== vw){ off.width = vh; off.height = vw; }
+    if(dir===1) octx.setTransform(0,-1,1,0,0,vw); else octx.setTransform(0,1,-1,0,vh,0);
+    octx.drawImage(el0,0,0);
+    return {el:off,w:vh,h:vw};
+  }
+  return {el:el0,w:vw,h:vh};
+}
+
+async function cam(){
+  if(stream) stream.getTracks().forEach(t=>t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}},audio:false});
+  vid.srcObject = stream; await vid.play();
+}
+
+const TF_URLS = ['https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js','https://unpkg.com/@tensorflow/tfjs@4.22.0/dist/tf.min.js'];
+const COCO_URLS = ['https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js','https://unpkg.com/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js'];
+function loadScript(u){ return new Promise((res,rej)=>{ const e = document.createElement('script'); e.src = u; e.onload = res; e.onerror = () => rej(new Error('gagal memuat')); document.head.appendChild(e); }); }
+async function loadLib(urls, ok){
+  if(ok()) return;
+  for(const u of urls){ try{ await withTimeout(loadScript(u), 15000); if(ok()) return; }catch(e){} }
+  throw new Error('library AI tidak bisa diunduh');
+}
+function withTimeout(p,ms){ return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('waktu habis')),ms))]); }
+function enter(noAI){ $('boot').remove(); addLog(noAI ? 'Sistem online (tanpa AI lokal)' : 'Sistem online'); loop(); }
+addEventListener('error', e => { const m = $('msg'); if(m) m.textContent = 'Error: ' + e.message; });
+$('start').onclick = async () => {
+  const m = $('msg'); $('start').disabled = true;
+  try{
+    const f = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+    if(f) f.then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(()=>{});
+  }catch(e){}
+  fit(); m.textContent = 'Mengaktifkan kamera...';
+  try{ await withTimeout(cam(), 20000); }catch(e){ $('note').style.display = 'block'; }
+  m.textContent = 'Memuat model AI (sekali saja, butuh internet)...';
+  try{
+    await loadLib(TF_URLS, () => typeof tf !== 'undefined');
+    await loadLib(COCO_URLS, () => typeof cocoSsd !== 'undefined');
+    model = await withTimeout(cocoSsd.load({base:'lite_mobilenet_v2'}), 45000);
+    enter(false);
+  }catch(e){
+    m.textContent = 'Model AI lokal gagal dimuat (' + (e.message || e) + '). Kamu tetap bisa masuk, tombol ANALISIS dan FOTO tetap jalan.';
+    $('start').disabled = false; $('start').textContent = 'MASUK TANPA AI LOKAL'; $('start').onclick = () => enter(true);
+  }
+};
+$('rotbtn').onclick = () => { dir = -dir; fit(); };
+$('openlive').onclick = () => {
+  const w = window.open(URL.createObjectURL(new Blob([ORIG],{type:'text/html'})), '_blank');
+  if(!w) $('note').innerHTML = 'Tab baru diblokir. Unggah file ke Netlify Drop atau GitHub Pages agar kamera live bisa dipakai.';
+};
+$('photobtn').onclick = () => $('pf').click();
+$('pf').onchange = e => {
+  const f = e.target.files[0]; if(!f) return;
+  const img = new Image(); img.onload = () => { photo = img; preds = []; addLog('Foto dipindai'); }; img.src = URL.createObjectURL(f);
+  e.target.value = '';
+};
+$('flip').onclick = async () => { photo = null; facing = facing==='environment'?'user':'environment'; try{await cam()}catch(e){addLog('Kamera gagal')} };
+$('voice').onclick = () => { voiceOn=!voiceOn; $('voice').textContent='SUARA: '+(voiceOn?'ON':'OFF'); };
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  tab=b.dataset.t; document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+});
+
+function addLog(t){ log.unshift(new Date().toLocaleTimeString('id-ID')+'  '+t); log.length = Math.min(log.length,30); }
+
+function say(label){
+  if(!voiceOn || !('speechSynthesis' in window)) return;
+  const now = Date.now(); if(spoken[label] && now-spoken[label] < 6000) return;
+  spoken[label] = now; const u = new SpeechSynthesisUtterance(label); u.lang='id-ID'; speechSynthesis.speak(u);
+}
+
+// ===== Analisis detail lewat Claude Vision =====
+const AI_MODEL = 'qwen/qwen3.6-27b', KEY_NAME = 'xv_key';
+const EMBEDDED_KEY = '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'; // <-- tempel API key kamu di antara tanda kutip ini (contoh: 'sk-ant-xxxx')
+let apiKey = EMBEDDED_KEY; if(!apiKey){ try{ apiKey = localStorage.getItem(KEY_NAME) || ''; }catch(e){} }
+const aip = $('aipanel'), aout = $('aiout');
+$('aibtn').onclick = () => {
+  if(!SRC) return; aip.style.display = 'block';
+  if(!apiKey){ $('aikeybox').style.display = 'block'; aout.textContent = 'Masukkan API key Groq untuk memakai analisis.'; }
+  else analyze();
+};
+$('aisave').onclick = () => {
+  const k = $('aikey').value.trim(); if(!k) return;
+  apiKey = k; try{ localStorage.setItem(KEY_NAME,k); }catch(e){}
+  $('aikey').value = ''; $('aikeybox').style.display = 'none'; analyze();
+};
+$('aiclose').onclick = () => aip.style.display = 'none';
+$('aireset').onclick = () => { apiKey = ''; try{ localStorage.removeItem(KEY_NAME); }catch(e){} $('aikeybox').style.display = 'block'; aout.textContent = 'Kunci dihapus.'; };
+async function analyze(){
+  if(!SRC) return;
+  aout.textContent = 'Menganalisis...';
+  const k = Math.min(1, 1024/Math.max(SRC.w,SRC.h)), c = document.createElement('canvas');
+  c.width = Math.round(SRC.w*k); c.height = Math.round(SRC.h*k);
+  c.getContext('2d').drawImage(SRC.el,0,0,c.width,c.height);
+  const b64 = c.toDataURL('image/jpeg',.8).split(',')[1];
+  const hint = preds.length ? ' Detektor lokal melihat: '+preds.map(p=>name(p.class)).join(', ')+'.' : '';
+  try{
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',
+      headers:{'content-type':'application/json','authorization':'Bearer '+apiKey},
+      body:JSON.stringify({model:AI_MODEL,max_completion_tokens:900,messages:[{role:'user',content:[
+        {type:'text',text:'Kamu modul pemindai X-VISION. Identifikasi objek utama pada gambar ini.'+hint+' Jawab dalam bahasa Indonesia, singkat, teks biasa tanpa markdown, dengan format:\nNAMA: ...\nKATEGORI: ...\nDESKRIPSI: (1-2 kalimat)\nKEGUNAAN: ...\nLAINNYA: (objek lain yang terlihat, singkat)'},
+        {type:'image_url',image_url:{url:'data:image/jpeg;base64,'+b64}}]}]})});
+    const j = await r.json();
+    if(!r.ok){ if(r.status===401) $('aikeybox').style.display = 'block'; throw new Error((j.error && j.error.message) || r.status); }
+    const txt = (j.choices[0].message.content || '').replace(/<think>[\s\S]*?<\/think>/g,'').trim();
+    aout.textContent = txt || 'Tidak ada jawaban dari model.';
+    addLog('Analisis AI selesai');
+  }catch(e){ aout.textContent = 'Gagal: '+(e.message||e); }
+}
+
+let busy = false, lastDet = 0;
+async function detect(){
+  const t0 = performance.now();
+  if(busy || !model || !SRC || t0-lastDet < 220) return; lastDet = t0; busy = true;
+  try{
+    const res = await model.detect(SRC.el, 12, 0.5);
+    const vw = SRC.w, vh = SRC.h;
+    const s = Math.max(W/vw, H/vh), ox = (W-vw*s)/2, oy = (H-vh*s)/2;
+    const prev = new Set(preds.map(p=>p.class));
+    preds = res.map(r=>({class:r.class, score:r.score, x:r.bbox[0]*s+ox, y:r.bbox[1]*s+oy, w:r.bbox[2]*s, h:r.bbox[3]*s}));
+    preds.forEach(p=>{ if(!prev.has(p.class)){ addLog('Terdeteksi: '+name(p.class)); say(name(p.class)); } });
+    if(preds.length) lockT = performance.now();
+  }catch(e){}
+  busy = false;
+}
+
+function bracket(x,y,w,h,col,l){
+  ctx.strokeStyle = col; ctx.lineWidth = 3;
+  l = Math.min(l, w/2, h/2);
+  [[x,y,1,1],[x+w,y,-1,1],[x,y+h,1,-1],[x+w,y+h,-1,-1]].forEach(([a,b,dx,dy])=>{
+    ctx.beginPath(); ctx.moveTo(a+dx*l,b); ctx.lineTo(a,b); ctx.lineTo(a,b+dy*l); ctx.stroke();
+  });
+}
+
+function frame(){
+  if(SRC){
+    const vw = SRC.w, vh = SRC.h, cw = cvid.width, ch = cvid.height, k = Math.max(cw/vw, ch/vh);
+    vctx.drawImage(SRC.el,(cw-vw*k)/2,(ch-vh*k)/2,vw*k,vh*k);
+  }
+  ctx.clearRect(0,0,W,H);
+  ctx.font = '600 13px Rajdhani, "Segoe UI", sans-serif'; ctx.textBaseline = 'top';
+  preds.forEach(p=>{
+    const bad = DANGER.has(p.class), col = bad ? '#ff3b2f' : '#2dff5a';
+    ctx.fillStyle = bad ? 'rgba(255,59,47,.22)' : 'rgba(45,255,90,.14)'; ctx.fillRect(p.x,p.y,p.w,p.h);
+    bracket(p.x,p.y,p.w,p.h,col,22);
+    const t = name(p.class).toUpperCase()+'  '+Math.round(p.score*100)+'%', tw = ctx.measureText(t).width+14;
+    const ly = p.y > 24 ? p.y-22 : p.y+p.h+2;
+    ctx.fillStyle = col; ctx.fillRect(p.x,ly,tw,20);
+    ctx.fillStyle = '#021006'; ctx.fillText(t,p.x+7,ly+3);
+  });
+  ctx.strokeStyle = 'rgba(184,255,201,.6)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(W/2-14,H/2); ctx.lineTo(W/2+14,H/2); ctx.moveTo(W/2,H/2-14); ctx.lineTo(W/2,H/2+14); ctx.stroke();
+  if(tab==='map'){
+    const R = Math.min(W,H)*.2, cx = W-R-24, ry = H*.5;
+    ctx.fillStyle = 'rgba(3,30,12,.75)'; ctx.beginPath(); ctx.arc(cx,ry,R,0,7); ctx.fill();
+    ctx.strokeStyle = '#2dff5a'; [1,.66,.33].forEach(k=>{ctx.beginPath();ctx.arc(cx,ry,R*k,0,7);ctx.stroke()});
+    preds.forEach(p=>{
+      const px = cx+((p.x+p.w/2)/W-.5)*2*R*.9, py = ry+((p.y+p.h/2)/H-.5)*2*R*.9;
+      ctx.fillStyle = DANGER.has(p.class)?'#ff3b2f':'#b8ffc9'; ctx.beginPath(); ctx.arc(px,py,4,0,7); ctx.fill();
+    });
+  }
+}
+
+function panel(){
+  const p = $('panel'), row = (a,b,c='') => `<div class="row ${c}"><span>${a}</span><span>${b}</span></div>`;
+  if(tab==='map'){ p.style.display='none'; return; } p.style.display='block';
+  if(tab==='stats') p.innerHTML = '<h3>STATS</h3>'+row('Model','COCO-SSD Lite')+row('FPS (UI)',fps)+row('Objek terlihat',preds.length)+row('Kamera',facing==='user'?'Depan':'Belakang')+row('Resolusi',vid.videoWidth+'×'+vid.videoHeight);
+  if(tab==='data'){
+    const rows = preds.length ? preds.map(q=>row(name(q.class)+' <small>('+q.class+')</small>',Math.round(q.score*100)+'%',DANGER.has(q.class)?'bad':'')).join('') : row('Tidak ada objek','—');
+    p.innerHTML = '<h3>DATA OBJEK</h3>'+rows;
+  }
+  if(tab==='radio') p.innerHTML = '<h3>LOG</h3>'+log.map(l=>`<div>${l}</div>`).join('');
+}
+
+let tick = 0;
+function loop(now){
+  now = now || performance.now(); fps = Math.round(1000/(now-last||16)); last = now;
+  if(photo || vid.readyState >= 2) SRC = getSrc();
+  frame(); detect();
+  if(++tick % 10 === 0){
+    panel();
+    const locked = performance.now()-lockT < 800 && preds.length;
+    $('status').textContent = locked ? 'TARGET: '+name(preds[0].class).toUpperCase() : 'SEARCHING';
+    $('title').classList.toggle('lock', !!locked);
+    $('cl').textContent = 'EZ'+(293+Math.round(Math.sin(now/3000)*8));
+    $('cr').textContent = 'EY'+(357+Math.round(Math.cos(now/3500)*8));
+  }
+  requestAnimationFrame(loop);
+}
+})();
+</script>
+</body>
+</html>
